@@ -103,5 +103,6 @@ class RateLimiter:
             retry_after = s.window_s - (int(now()) % s.window_s)
             _log.warning("rate_limited", client_id=client_id, count=count)
             raise RateLimitError(
-                f"quota exceeded: {s.requests_per_minute}/{s.window_s}s — retry in {retry_after}s"
+                f"quota exceeded: {s.requests_per_minute}/{s.window_s}s — retry in {retry_after}s",
+                retry_after_s=retry_after,
             )

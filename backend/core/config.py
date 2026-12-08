@@ -1,9 +1,10 @@
 """The single source of truth for every operator-tunable value.
 
 All configuration is declared here as typed, validated ``pydantic-settings``
-groups. Nothing elsewhere in the codebase reads ``os.environ`` directly and no
-module hardcodes a tunable -- they call :func:`get_settings` and read a typed
-field. Each group maps to an environment-variable namespace using a double
+groups. Nothing else in the backend reads ``os.environ`` directly (except the
+standalone MCP server's ``INFERNO_MCP_*`` and the worker's test-only crash
+switch) and no module hardcodes a tunable -- they call :func:`get_settings` and
+read a typed field. Each group maps to an environment-variable namespace using a double
 underscore delimiter, e.g. ``INFERNO_BATCHING__MAX_BATCH_SIZE=32``.
 
 Why nested groups instead of a flat bag of fields?

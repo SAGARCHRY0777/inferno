@@ -60,6 +60,11 @@ class RateLimitError(InfernoError):
     code = "rate_limited"
     http_status = HTTPStatus.TOO_MANY_REQUESTS
 
+    def __init__(self, message: str | None = None, *, retry_after_s: int | None = None) -> None:
+        super().__init__(message)
+        #: Seconds until the quota window resets, for the Retry-After header.
+        self.retry_after_s = retry_after_s
+
 
 class BackpressureError(InfernoError):
     """The queue is saturated; the client should retry later."""

@@ -81,7 +81,7 @@ End-to-end request lifecycle:
 
 ### GenAI layer — RAG, MCP agent server, streaming chat (`backend/models/rag.py`, `backend/mcp_server`, `backend/chat`)
 
-**What.** Three loosely-coupled features. RAG is a registered `BaseModel` kind that chunks a markdown corpus, retrieves top-N with a bi-encoder, reranks with a cross-encoder, and returns top-K passages tagged with source for citations. The MCP server exposes 8 agent-callable tools that are thin REST+WS clients of the gateway. The chat service streams a local Qwen2.5-0.5B answer token-by-token over SSE, optionally RAG-grounded.
+**What.** Three loosely-coupled features. RAG is a registered `BaseModel` kind that chunks a markdown corpus, retrieves top-N with a bi-encoder, reranks with a cross-encoder, and returns top-K passages tagged with source for citations. The MCP server exposes 9 agent-callable tools that are thin REST+WS clients of the gateway. The chat service streams a local Qwen2.5-0.5B answer token-by-token over SSE, optionally RAG-grounded.
 
 **How.** `RagSearch.load()` pre-encodes all passages with `all-MiniLM-L6-v2` into an in-memory NumPy matrix. `predict()` computes cosine via normalized dot product `q @ self._index.T`, takes top_n=12, reranks with `ms-marco-MiniLM-L-6-v2`, applies a sigmoid to map logits to 0..1, returns top_k=4. The MCP `_infer()` POSTs `/infer` then awaits the result WS — the browser path. The chat engine runs blocking `model.generate` in a daemon thread feeding a `TextIteratorStreamer`, pulled by the async caller via `run_in_executor(next, streamer)`.
 

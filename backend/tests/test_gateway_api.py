@@ -77,7 +77,7 @@ class FakeRateLimiter:
         if self.deny:
             from backend.core.errors import RateLimitError
 
-            raise RateLimitError("quota exceeded")
+            raise RateLimitError("quota exceeded", retry_after_s=7)
 
 
 class FakeHistoryReader:
@@ -253,7 +253,8 @@ def test_quota_exceeded_returns_429_with_retry_after(client_factory) -> None:
     client, _ = client_factory(limiter=FakeRateLimiter(deny=True))
     r = client.post(f"{get_settings().server.api_prefix}/infer", json=_payload())
     assert r.status_code == 429
-    assert "Retry-After" in r.headers
+    # The seconds left until the window resets, not a whole window.
+    assert r.headers["Retry-After"] == "7"
 
 
 @pytest.mark.parametrize("priority,expect_express", [(0, False), (4, False), (5, True), (9, True)])

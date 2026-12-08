@@ -129,7 +129,9 @@ async def infer(
     try:
         await ctx.rate_limiter.check(client_id)
     except RateLimitError as exc:
-        retry_after = get_settings().ratelimit.window_s
+        # The time left in the current window, not a whole window: the quota
+        # resets at the window boundary, which the message already reports.
+        retry_after = exc.retry_after_s or get_settings().ratelimit.window_s
         raise HTTPException(
             status_code=exc.http_status,
             detail={"code": exc.code, "message": exc.message},

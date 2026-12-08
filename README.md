@@ -406,7 +406,9 @@ sentiment"* — it calls the tools itself.
 
 **Everything** tunable lives in one typed place: [`backend/core/config.py`](backend/core/config.py)
 (Pydantic Settings), documented field-by-field in [`.env.example`](.env.example).
-No module reads `os.environ` directly; no tunable is hardcoded. Fixed protocol
+No backend module reads `os.environ` directly, with two exceptions: the standalone
+MCP server reads its own `INFERNO_MCP_*` variables, and the worker reads a
+test-only crash switch. No tunable is hardcoded. Fixed protocol
 constants (key names, channel templates, metric names) live in
 [`backend/core/constants.py`](backend/core/constants.py); categorical values are
 enums in [`backend/core/enums.py`](backend/core/enums.py).
@@ -504,7 +506,7 @@ and pull (Prometheus) views never disagree.
 ## Testing & verification
 
 ```bash
-pytest backend/tests            # 134 tests; integration auto-skips without Redis
+pytest backend/tests            # 163 tests; Redis-backed ones auto-skip without Redis
 pytest backend/tests -m "not ml"  # skip heavy torch paths (what CI's fast job runs)
 ruff check backend              # lint (clean)
 cd frontend && npm run build    # typecheck + production build
