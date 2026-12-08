@@ -25,7 +25,6 @@ from backend.core.config import get_settings
 from backend.core.enums import InputType
 from backend.core.redis_client import get_sync_redis
 from backend.core.schemas import Job
-from backend.tests.conftest import requires_redis
 
 #: db 15, matching the existing integration suite, so a dev cluster on db 0 is
 #: never touched.
@@ -44,8 +43,6 @@ INFERENCE_TIMEOUT_S = 0.3
 MODEL = "dummy-echo"
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-pytestmark = requires_redis
 
 
 @pytest.fixture

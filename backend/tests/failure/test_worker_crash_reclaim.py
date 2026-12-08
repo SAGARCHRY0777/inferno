@@ -28,6 +28,7 @@ import pytest
 from backend.core import redis_keys as keys
 from backend.core.config import get_settings
 from backend.core.schemas import InferenceResult
+from backend.tests.conftest import requires_redis
 from backend.tests.failure.conftest import (
     MIN_IDLE_MS,
     MODEL,
@@ -36,7 +37,9 @@ from backend.tests.failure.conftest import (
 )
 from backend.worker.main import CRASH_EXIT_CODE
 
-pytestmark = [pytest.mark.failure, pytest.mark.slow]
+# The Redis gate lives here, not in conftest: pytest ignores `pytestmark` in a
+# conftest, so these tests used to ERROR in fixture setup instead of skipping.
+pytestmark = [pytest.mark.failure, pytest.mark.slow, requires_redis]
 
 #: Reclaim cannot begin until the entry has been idle for MIN_IDLE_MS, and the
 #: rescuer sweeps every 200ms. Everything beyond that is process startup, which
