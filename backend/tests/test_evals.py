@@ -117,6 +117,21 @@ def test_mcnemar_counts_reports_both_directions():
     assert scorers.mcnemar_counts(baseline, candidate) == (1, 1)
 
 
+@pytest.mark.parametrize(
+    ("fixed", "broken", "expected"),
+    [
+        (0, 0, 1.0),  # no flips: no evidence either way
+        (0, 5, 2 / 32),  # 0.0625 -- five one-way flips are still not enough
+        (0, 6, 2 / 64),  # 0.03125
+        (1, 7, 2 * (1 + 8) / 256),  # 0.0703
+        (9, 1, 2 * (1 + 10) / 1024),  # symmetric in direction
+        (3, 3, 1.0),  # 2 * 42/64 > 1, capped
+    ],
+)
+def test_mcnemar_p_matches_hand_computed_binomial_tails(fixed, broken, expected):
+    assert scorers.mcnemar_p(fixed, broken) == pytest.approx(expected)
+
+
 def test_mcnemar_counts_only_compares_shared_items():
     assert scorers.mcnemar_counts({"a": 1.0}, {"b": 0.0}) == (0, 0)
 
@@ -281,6 +296,27 @@ def test_gate_blocks_a_regression_beyond_the_allowance():
     outcome = check(report, baseline, Thresholds(primary_floor=0.0, bucket_floor=0.0))
     assert not outcome.passed
     assert any("regressed" in reason for reason in outcome.reasons)
+
+
+def test_gate_fails_a_significant_paired_regression_inside_the_allowance():
+    """Same headline, but six items broken and none fixed: p = 0.031."""
+
+    report = run(LexicalRetriever(), load_dataset())
+    report.per_item = {f"i{n}": 0.0 for n in range(6)}
+    baseline = {
+        "retriever": report.retriever,
+        "corpus_hash": report.corpus_hash,
+        "dataset_hash": report.dataset_hash,
+        "metrics": {"primary": report.metrics["primary"]},
+        "per_item": {f"i{n}": 1.0 for n in range(6)},
+    }
+    loose = Thresholds(primary_floor=0.0, bucket_floor=0.0)
+    outcome = check(report, baseline, loose)
+    assert not outcome.passed
+    assert any("McNemar" in reason for reason in outcome.reasons)
+
+    report.per_item, baseline["per_item"] = baseline["per_item"], report.per_item
+    assert check(report, baseline, loose).passed, "six fixes must never fail the gate"
 
 
 def test_gate_refuses_to_compare_across_a_corpus_change():

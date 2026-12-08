@@ -1,7 +1,7 @@
 """The gate: turn a run report into a merge decision.
 
 An ungated eval gets ignored within three weeks, so this is the part that makes
-the harness engineering rather than reporting. Three independent checks, because
+the harness engineering rather than reporting. Four independent checks, because
 each catches something the others cannot:
 
 * an **absolute floor**, so quality cannot drift down one acceptable step at a
@@ -10,7 +10,10 @@ each catches something the others cannot:
   give back more than an agreed amount even while still above the floor;
 * a **per-bucket floor**, because an aggregate is blind. A six-item bucket going
   from 1.00 to 0.00 moves a 50-item headline by 12 points and can easily sit
-  inside the noise band.
+  inside the noise band;
+* a **paired McNemar test** against the baseline's per-item outcomes, which
+  fails a candidate that breaks significantly more items than it fixes even
+  when the headline delta is inside ``max_regression``.
 
 The report also carries the hashes of the corpus and dataset. If either moved,
 the comparison is between two different measurements and the gate says so rather
@@ -24,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from evals.runner import RunReport
-from evals.scorers import mcnemar_counts
+from evals.scorers import mcnemar_counts, mcnemar_p
 
 BASELINE = Path(__file__).resolve().parent / "baselines" / "baseline_main.json"
 
@@ -36,13 +39,14 @@ class Thresholds:
     ``max_regression`` is set at 0.06 rather than something tighter because the
     95% interval on 50 items is roughly +/-11 points: a tighter gate would fail
     on noise and be switched off within a month. It is a guard against a real
-    drop, not a precision instrument -- that is what the paired McNemar counts
-    in the report are for.
+    drop, not a precision instrument -- that is what the paired McNemar test
+    (``mcnemar_alpha``) is for.
     """
 
     primary_floor: float = 0.70
     max_regression: float = 0.06
     bucket_floor: float = 0.50
+    mcnemar_alpha: float = 0.05
 
 
 @dataclass
@@ -119,10 +123,18 @@ def check(
     previous = baseline["metrics"]["primary"]
     delta = primary - previous
     fixed, broken = mcnemar_counts(baseline.get("per_item", {}), report.per_item)
+    p_value = mcnemar_p(fixed, broken)
     result.notes.append(
         f"vs baseline {previous:.4f}: delta {delta:+.4f} "
-        f"({fixed} fixed, {broken} broken)"
+        f"({fixed} fixed, {broken} broken, McNemar p={p_value:.3f})"
     )
+
+    if broken > fixed and p_value < thresholds.mcnemar_alpha:
+        result.passed = False
+        result.reasons.append(
+            f"{broken} items broken vs {fixed} fixed: McNemar p={p_value:.3f} "
+            f"< {thresholds.mcnemar_alpha}"
+        )
 
     if delta < -thresholds.max_regression:
         result.passed = False

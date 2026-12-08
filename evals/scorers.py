@@ -162,3 +162,19 @@ def mcnemar_counts(
     fixed = sum(1 for i in shared if candidate[i] > baseline[i])
     broken = sum(1 for i in shared if candidate[i] < baseline[i])
     return fixed, broken
+
+
+def mcnemar_p(fixed: int, broken: int) -> float:
+    """Exact two-sided McNemar p-value for the discordant counts.
+
+    Under "the change made no difference" each flip is a fair coin, so the
+    smaller count is Binomial(fixed + broken, 0.5); the p-value doubles its tail.
+    Exact rather than chi-squared because on 50 items there are only a handful
+    of flips, far too few for the normal approximation.
+    """
+
+    n = fixed + broken
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(fixed, broken) + 1))
+    return min(1.0, 2 * tail / 2**n)

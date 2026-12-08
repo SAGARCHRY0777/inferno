@@ -101,7 +101,7 @@ runs 0.81–0.97. A change that moves `primary` from 0.92 to 0.94 is not evidenc
 of anything. This is why the report also carries per-item outcomes: the right
 comparison is paired — same items, count the flips — not two aggregate numbers
 from two runs. `mcnemar_counts` does that, and the gate prints `(n fixed, n
-broken)` on every run.
+broken)` with the exact McNemar p-value on every run.
 
 **`abstention 1.0000` is close to meaningless for this retriever.** The lexical
 baseline's answerable and unanswerable score distributions overlap heavily
@@ -122,7 +122,7 @@ probably not bought anything.
 
 ### The gate
 
-Three independent checks, because each catches what the others cannot:
+Four independent checks, because each catches what the others cannot:
 
 - **absolute floor** (`primary >= 0.70`) — quality cannot drift down one
   acceptable step at a time;
@@ -130,7 +130,11 @@ Three independent checks, because each catches what the others cannot:
   cannot give back more than an agreed amount even while still above the floor;
 - **per-bucket floor** (`>= 0.50`) — aggregates are blind. A six-item bucket
   going 1.00 → 0.00 moves a 50-item headline by 12 points, comfortably inside
-  the noise band.
+  the noise band;
+- **paired McNemar test** (exact binomial on the flips, `p < 0.05`) — fails a
+  candidate that breaks significantly more items than it fixes, even when the
+  headline delta is inside `max_regression`. Six broken and none fixed is
+  p = 0.031; five is p = 0.063 and passes.
 
 `max_regression` is 0.06 and not something tighter on purpose: with a ±8 point
 interval, a tighter gate fails on noise and gets switched off within a month.
