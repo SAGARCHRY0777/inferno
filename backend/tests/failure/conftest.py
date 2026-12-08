@@ -31,11 +31,15 @@ from backend.tests.conftest import requires_redis
 #: never touched.
 REDIS_URL = "redis://localhost:6379/15"
 
-#: Short enough that a test does not wait 90 seconds for the production default,
+#: Short enough that a test does not wait 150 seconds for the production default,
 #: long enough that a healthy worker's in-flight batch is never stolen. The
-#: production value is 90s for exactly that reason; this is the same trade-off
+#: production value is 150s for exactly that reason; this is the same trade-off
 #: scaled down, not a different policy.
 MIN_IDLE_MS = 400
+
+#: Config requires reclaim to wait out the watchdog, so the watchdog is scaled
+#: down with it. The dummy model's batch takes microseconds.
+INFERENCE_TIMEOUT_S = 0.3
 
 MODEL = "dummy-echo"
 
@@ -70,6 +74,7 @@ def worker_env() -> dict[str, str]:
         "INFERNO_WORKER__MODEL_NAME": MODEL,
         "INFERNO_QUEUE__BLOCK_MS": "200",
         "INFERNO_TIMEOUTS__RECLAIM_MIN_IDLE_MS": str(MIN_IDLE_MS),
+        "INFERNO_TIMEOUTS__INFERENCE_TIMEOUT_S": str(INFERENCE_TIMEOUT_S),
         # Sweep often: the production default of 15s would dominate the measured
         # recovery time and tell us nothing about the reclaim itself.
         "INFERNO_TIMEOUTS__RECLAIM_INTERVAL_S": "0.2",

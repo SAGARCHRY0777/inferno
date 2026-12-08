@@ -111,12 +111,12 @@ class TimeoutSettings(BaseModel):
         description="If no result within this window the job is failed as timeout.",
     )
     reclaim_min_idle_ms: int = Field(
-        default=90_000, ge=0,
+        default=150_000, ge=0,
         description=(
             "Pending entries idle longer than this are reclaimed by another worker. "
             "'Idle' means time since DELIVERY, not time since the owner died, so this "
-            "must exceed the slowest realistic batch or a healthy worker's in-flight "
-            "batch gets stolen and executed twice."
+            "must exceed the slowest batch the watchdog allows (inference_timeout_s) "
+            "or a healthy worker's in-flight batch gets stolen and executed twice."
         ),
     )
     reclaim_interval_s: float = Field(
@@ -153,6 +153,10 @@ class TimeoutSettings(BaseModel):
         client's deadline — a successfully computed result the client could no
         longer late-join to.
 
+        ``reclaim_min_idle_ms > inference_timeout_s`` for the same reason: the
+        watchdog lets a healthy batch run up to ``inference_timeout_s``, so a
+        shorter reclaim window stole slow-but-alive batches and ran them twice.
+
         Note that ``reclaim_min_idle_ms`` is deliberately *larger* than
         ``job_timeout_s``: you cannot safely conclude a worker is dead until well
         past the slowest batch, so reclaim protects queue durability (the job is
@@ -164,6 +168,11 @@ class TimeoutSettings(BaseModel):
             raise ValueError(
                 "timeouts.result_ttl_s must be >= timeouts.job_timeout_s "
                 f"(got {self.result_ttl_s} < {self.job_timeout_s})"
+            )
+        if self.reclaim_min_idle_ms <= self.inference_timeout_s * 1000:
+            raise ValueError(
+                "timeouts.reclaim_min_idle_ms must be > timeouts.inference_timeout_s "
+                f"in ms (got {self.reclaim_min_idle_ms} <= {self.inference_timeout_s * 1000:g})"
             )
         return self
 

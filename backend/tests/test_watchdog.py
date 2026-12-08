@@ -12,7 +12,9 @@ import threading
 import time
 
 import pytest
+from pydantic import ValidationError
 
+from backend.core.config import TimeoutSettings
 from backend.worker import watchdog as wd
 
 
@@ -91,3 +93,16 @@ def test_guard_resets_between_batches(monkeypatch: pytest.MonkeyPatch) -> None:
         dog.stop()
 
     assert fired == []
+
+
+def test_reclaim_waits_out_the_watchdog() -> None:
+    """A healthy batch may run up to inference_timeout_s; reclaim must wait longer.
+
+    'Idle' in XPENDING is time since delivery, so a reclaim window shorter than
+    the watchdog XCLAIMs a slow-but-alive batch and runs it twice.
+    """
+
+    t = TimeoutSettings()
+    assert t.reclaim_min_idle_ms > t.inference_timeout_s * 1000
+    with pytest.raises(ValidationError, match="reclaim_min_idle_ms"):
+        TimeoutSettings(reclaim_min_idle_ms=90_000, inference_timeout_s=120)

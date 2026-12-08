@@ -171,9 +171,10 @@ Four assertions:
 4. the pending list drains, and exactly one observable result exists.
 
 **Measured recovery: 0.56 s**, with `reclaim_min_idle_ms` at 400 ms under test.
-Production uses 90 s, deliberately: "idle" means time since *delivery*, not time
-since the owner died, so the threshold must exceed the slowest realistic batch or
-a healthy worker's in-flight work gets stolen and executed twice. It is a
+Production uses 150 s, deliberately: "idle" means time since *delivery*, not time
+since the owner died, so the threshold must exceed the slowest batch the watchdog
+allows (`inference_timeout_s`, 120 s; config rejects anything shorter) or a
+healthy worker's in-flight work gets stolen and executed twice. It is a
 recovery-time budget, not a constant.
 
 ### Why `os._exit` and not `sys.exit`
