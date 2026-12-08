@@ -77,7 +77,7 @@ def worker_env() -> dict[str, str]:
         "INFERNO_TIMEOUTS__RECLAIM_INTERVAL_S": "0.2",
         "INFERNO_WORKER__HEARTBEAT_INTERVAL_S": "0.5",
         # Keep the batch window short so a single job is picked up promptly.
-        "INFERNO_BATCHING__MAX_WAIT_MS": "50",
+        "INFERNO_BATCHING__MAX_BATCH_WAIT_MS": "50",
         "PYTHONUNBUFFERED": "1",
     }
 
