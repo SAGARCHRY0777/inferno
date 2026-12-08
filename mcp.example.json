@@ -3,7 +3,7 @@
 
   "_option_1_docker": "RECOMMENDED — no local Python environment needed. Requires `docker compose up` (or at least the gateway) to be running. host.docker.internal lets the container reach a gateway on your host; on Linux add --add-host=host.docker.internal:host-gateway.",
   "_option_2_local_python": "Use your own interpreter. Edit BOTH absolute paths to match your machine.",
-  "_option_3_sse": "Already running the compose stack? The `mcp` service exposes SSE at http://localhost:8200/sse — point any SSE-capable MCP client there instead of spawning a process.",
+  "_option_3_sse": "Already running the compose stack? The `mcp` service exposes SSE at http://localhost:8200/sse — point any SSE-capable MCP client there instead of spawning a process, sending the header `Authorization: Bearer <INFERNO_MCP_TOKEN>`.",
 
   "mcpServers": {
     "inferno": {

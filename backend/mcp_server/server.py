@@ -19,8 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
+import ipaddress
 import json
 import os
+import socket
+from urllib.parse import urlsplit
 
 import httpx
 import websockets
@@ -37,8 +41,15 @@ WS = GATEWAY.replace("https://", "wss://").replace("http://", "ws://")
 #                      can reach. This is the mode docker-compose and k8s use;
 #                      point a client at http://<host>:<port>/sse.
 TRANSPORT = os.environ.get("INFERNO_MCP_TRANSPORT", "stdio").strip().lower()
-HOST = os.environ.get("INFERNO_MCP_HOST", "0.0.0.0")
+HOST = os.environ.get("INFERNO_MCP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("INFERNO_MCP_PORT", "8200"))
+# SSE clients must send `Authorization: Bearer <token>`. Required whenever HOST
+# is not loopback: the tools run models and fetch URLs for whoever connects.
+TOKEN = os.environ.get("INFERNO_MCP_TOKEN", "")
+
+#: The gateway rejects payloads over 12M base64 chars (schemas.MAX_PAYLOAD_CHARS),
+#: which is 9 MB of raw bytes; reading more than that from a URL is wasted.
+MAX_FETCH_BYTES = 9_000_000
 
 mcp = FastMCP("inferno", host=HOST, port=PORT)
 
@@ -77,13 +88,49 @@ async def _infer(model: str, input_type: str, payload: str, timeout: float = 120
     return message["data"]
 
 
-async def _fetch_base64(url: str) -> str:
-    """Download a URL and base64-encode its bytes (for image/audio tools)."""
+async def _check_public_url(url: str) -> None:
+    """Raise ValueError unless ``url`` is http(s) and resolves only to public IPs.
 
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        resp = await client.get(url)
+    The URL comes from an agent, so without this the server fetches whatever it
+    is pointed at: cloud metadata (169.254.169.254), Redis, the gateway's own
+    internal port. Known gap: httpx resolves the name again after this check,
+    so a DNS-rebinding host could still switch addresses in between.
+    """
+
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"only http(s) URLs can be fetched, got {url!r}")
+    try:
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo, parts.hostname, parts.port, type=socket.SOCK_STREAM
+        )
+    except OSError as exc:
+        raise ValueError(f"cannot resolve {parts.hostname}: {exc}") from exc
+    for *_, sockaddr in infos:
+        ip = ipaddress.ip_address(sockaddr[0].split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            raise ValueError(f"{parts.hostname} resolves to a non-public address ({ip})")
+
+
+async def _fetch_base64(url: str) -> str:
+    """Download a public URL and base64-encode its bytes (for image/audio tools).
+
+    Redirects are not followed (each hop would need the same address check), and
+    the body is capped at MAX_FETCH_BYTES.
+    """
+
+    await _check_public_url(url)
+    async with (
+        httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client,
+        client.stream("GET", url) as resp,
+    ):
         resp.raise_for_status()
-        return base64.b64encode(resp.content).decode()
+        body = bytearray()
+        async for chunk in resp.aiter_bytes():
+            body += chunk
+            if len(body) > MAX_FETCH_BYTES:
+                raise ValueError(f"response is larger than {MAX_FETCH_BYTES} bytes")
+        return base64.b64encode(bytes(body)).decode()
 
 
 def _preds(result: dict) -> list[dict]:
@@ -146,7 +193,7 @@ async def detect_objects(image_url: str = "", image_base64: str = "") -> dict:
     if image_url:
         try:
             payload = await _fetch_base64(image_url)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             return {"error": f"could not fetch image: {exc}"}
     if not payload:
         return {"error": "provide image_url or image_base64"}
@@ -169,7 +216,7 @@ async def transcribe_audio(audio_url: str = "", audio_base64: str = "") -> dict:
     if audio_url:
         try:
             payload = await _fetch_base64(audio_url)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             return {"error": f"could not fetch audio: {exc}"}
     if not payload:
         return {"error": "provide audio_url or audio_base64"}
@@ -243,10 +290,38 @@ async def get_metrics() -> dict:
     }
 
 
+def _require_token(app, token: str):
+    """ASGI wrapper: 401 for any HTTP request without the bearer token."""
+
+    expected = f"Bearer {token}".encode()
+
+    async def guarded(scope, receive, send):
+        if scope["type"] == "http":
+            got = dict(scope["headers"]).get(b"authorization", b"")
+            if not hmac.compare_digest(got, expected):
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"www-authenticate", b"Bearer")]})
+                await send({"type": "http.response.body", "body": b"unauthorized"})
+                return
+        await app(scope, receive, send)
+
+    return guarded
+
+
 def main() -> None:
     if TRANSPORT not in ("stdio", "sse"):
         raise SystemExit(
             f"INFERNO_MCP_TRANSPORT must be 'stdio' or 'sse', got {TRANSPORT!r}"
+        )
+    if TRANSPORT == "sse" and TOKEN:
+        import uvicorn
+
+        uvicorn.run(_require_token(mcp.sse_app(), TOKEN), host=HOST, port=PORT)
+        return
+    if TRANSPORT == "sse" and HOST not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit(
+            f"INFERNO_MCP_HOST={HOST} is reachable from other machines: set "
+            "INFERNO_MCP_TOKEN, or bind 127.0.0.1"
         )
     # NOTE: never print to stdout on the stdio transport -- stdout *is* the
     # protocol channel, and stray output corrupts the JSON-RPC stream.

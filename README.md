@@ -376,16 +376,20 @@ scales and deploys independently.
 | Mode | What it is | Use it for |
 | --- | --- | --- |
 | **`stdio`** (default) | The MCP client spawns the process and talks over pipes. Nothing listens on a port. | Claude Desktop and other local clients |
-| **`sse`** | A normal long-lived HTTP service on `:8200`, reachable at `/sse`. | Docker Compose, Kubernetes, remote clients |
+| **`sse`** | A normal long-lived HTTP service on `:8200`, reachable at `/sse`. Binds `127.0.0.1` by default; any other `INFERNO_MCP_HOST` refuses to start without `INFERNO_MCP_TOKEN`, which clients send as `Authorization: Bearer <token>`. | Docker Compose, Kubernetes, remote clients |
 
 Select with `INFERNO_MCP_TRANSPORT=stdio|sse`. Anything else exits immediately
 rather than silently falling back and looking like a hung service.
 
+`detect_objects` / `transcribe_audio` fetch a URL server-side, so they accept only
+http(s) URLs that resolve to public addresses, never follow redirects, and stop
+at 9 MB.
+
 ```bash
 scripts\run-mcp.bat                 # Windows · stdio
 ./scripts/run-mcp.sh                # macOS/Linux · stdio
-./scripts/run-mcp.sh sse            # network service on :8200
-docker compose up mcp               # containerised, SSE at localhost:8200/sse
+./scripts/run-mcp.sh sse            # network service on 127.0.0.1:8200
+docker compose up mcp               # containerised, SSE at localhost:8200/sse (needs INFERNO_MCP_TOKEN)
 kubectl -n inferno port-forward svc/mcp 8200:8200   # in-cluster
 ```
 
