@@ -8,6 +8,8 @@ working per-client quota and a bypassable one.
 
 from __future__ import annotations
 
+import hmac
+
 import pytest
 
 from backend.core.config import get_settings
@@ -120,6 +122,18 @@ def test_a_missing_key_is_rejected(auth_on) -> None:
 def test_a_wrong_key_is_rejected(auth_on) -> None:
     with pytest.raises(UnauthorizedError):
         identify_client(FakeRequest({"X-API-Key": "not-a-real-key"}))
+
+
+def test_keys_are_compared_in_constant_time(auth_on, monkeypatch) -> None:
+    """A set lookup stops at the first differing byte, leaking key prefixes by timing."""
+
+    seen: list[tuple[bytes, bytes]] = []
+    real = hmac.compare_digest
+    monkeypatch.setattr(hmac, "compare_digest", lambda a, b: seen.append((a, b)) or real(a, b))
+
+    with pytest.raises(UnauthorizedError):
+        identify_client(FakeRequest({"X-API-Key": "key-alpha-0000000000"}))
+    assert len(seen) == 2, "every configured key must go through compare_digest"
 
 
 def test_a_valid_key_yields_a_stable_opaque_id(auth_on) -> None:

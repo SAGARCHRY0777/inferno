@@ -14,6 +14,7 @@ Both are **off by default** so local dev just works; enable them via
 from __future__ import annotations
 
 import hashlib
+import hmac
 
 import redis.asyncio as aredis
 from fastapi import Request
@@ -65,12 +66,17 @@ def identify_client(request: Request) -> str:
         return _peer_ip(request)
 
     key = request.headers.get(auth.header_name)
-    if not key or key not in set(auth.api_keys):
+    # Constant-time compare against every configured key: a set lookup ends at
+    # the first differing byte, so response timing leaks how much of a guess is right.
+    if not key or not any(
+        hmac.compare_digest(key.encode(), k.encode()) for k in auth.api_keys
+    ):
         _log.warning("auth_rejected", has_key=bool(key))
         raise UnauthorizedError("missing or invalid API key")
-    # Identify by a salted digest, not a raw prefix: two keys sharing the first
-    # 8 chars (common with prefixed formats like ``sk_live_...``) would otherwise
-    # share one quota bucket. The digest never leaks the secret into logs/keys.
+    # Identify by a digest, not a raw prefix: two keys sharing the first 8 chars
+    # (common with prefixed formats like ``sk_live_...``) would otherwise share
+    # one quota bucket. The digest is unsalted SHA-256, truncated: it keeps the
+    # raw secret out of logs and Redis keys, but is not a password hash.
     return f"key:{hashlib.sha256(key.encode()).hexdigest()[:16]}"
 
 
