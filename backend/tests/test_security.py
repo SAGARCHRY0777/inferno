@@ -125,7 +125,7 @@ def test_a_wrong_key_is_rejected(auth_on) -> None:
 
 
 def test_keys_are_compared_in_constant_time(auth_on, monkeypatch) -> None:
-    """A set lookup stops at the first differing byte, leaking key prefixes by timing."""
+    """Every configured key goes through hmac.compare_digest, not `in` / `==`."""
 
     seen: list[tuple[bytes, bytes]] = []
     real = hmac.compare_digest

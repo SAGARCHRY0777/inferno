@@ -66,8 +66,8 @@ def identify_client(request: Request) -> str:
         return _peer_ip(request)
 
     key = request.headers.get(auth.header_name)
-    # Constant-time compare against every configured key: a set lookup ends at
-    # the first differing byte, so response timing leaks how much of a guess is right.
+    # Constant-time compare against every configured key: `in` / `==` on strings
+    # are not built to be timing-safe, and a key check is where that matters.
     if not key or not any(
         hmac.compare_digest(key.encode(), k.encode()) for k in auth.api_keys
     ):
