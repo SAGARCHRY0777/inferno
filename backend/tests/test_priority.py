@@ -8,12 +8,16 @@ be acked against the right stream, without needing a live Redis.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from backend.broker.redis_broker import RedisWorkerBroker
+from backend.core import constants as C
 from backend.core import redis_keys as keys
 from backend.core.config import get_settings
-from backend.core.schemas import InferenceRequest, Job
+from backend.core.enums import ResultStatus
+from backend.core.schemas import InferenceRequest, InferenceResult, Job
 
 
 def _job(priority: int) -> Job:
@@ -124,3 +128,53 @@ def test_ack_of_empty_list_is_a_noop() -> None:
     broker._client = Boom()
     broker._group = "g"
     broker.ack("dummy-echo", [])
+
+
+def test_poison_entry_keeps_its_payload_and_fails_the_job() -> None:
+    """Dead-lettering past max_deliveries must keep the payload and answer the client.
+
+    XPENDING returns ids only. Passing no fields parked an empty dead-letter
+    entry, and with no result published the client saw just a timeout.
+    """
+
+    job = _job(priority=0)
+    fields = {C.FIELD_JOB: job.model_dump_json()}
+    stream = keys.job_stream("dummy-echo")
+    calls: list[tuple[str, tuple]] = []
+
+    class FakePipe:
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: calls.append((name, args))
+
+        def execute(self):
+            return []
+
+    class FakeClient:
+        def xpending_range(self, lane, _group, **_kw):
+            if lane != stream:
+                return []
+            return [{"message_id": "1-0", "time_since_delivered": 10_000,
+                     "times_delivered": get_settings().timeouts.max_deliveries}]
+
+        def xrange(self, lane, min, max):
+            assert (lane, min, max) == (stream, "1-0", "1-0")
+            return [("1-0", fields)]
+
+        def pipeline(self, transaction=False):
+            return FakePipe()
+
+    broker = RedisWorkerBroker.__new__(RedisWorkerBroker)
+    broker._client = FakeClient()
+    broker._group = "g"
+
+    assert broker.reclaim_stale("dummy-echo", "w-1", min_idle_ms=1, count=10) == []
+
+    parked = [args for name, args in calls if name == "xadd"]
+    assert parked[0][0] == keys.dead_letter_stream("dummy-echo")
+    assert json.loads(parked[0][1]["fields"]) == fields
+    published = [args for name, args in calls if name == "publish"]
+    assert published[0][0] == keys.result_channel(job.job_id)
+    result = InferenceResult.model_validate_json(published[0][1])
+    assert result.job_id == job.job_id
+    assert result.status is ResultStatus.ERROR
+    assert ("xack", (stream, "g", "1-0")) in calls

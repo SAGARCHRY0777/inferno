@@ -29,8 +29,10 @@ from backend.broker.base import AsyncBroker, ConsumedEntry, WorkerBroker
 from backend.core import constants as C
 from backend.core import redis_keys as keys
 from backend.core.config import get_settings
+from backend.core.enums import ResultStatus
 from backend.core.logging import get_logger
-from backend.core.schemas import InferenceResult, Job, WorkerHeartbeat
+from backend.core.schemas import InferenceResult, Job, Timings, WorkerHeartbeat
+from backend.core.timing import ms_between, now
 
 _log = get_logger("broker")
 
@@ -230,6 +232,32 @@ class RedisWorkerBroker(WorkerBroker):
         except Exception as exc:  # noqa: BLE001 - never let cleanup kill the lane
             _log.error("dead_letter_failed", entry_id=entry_id, error=str(exc))
 
+    def _fail_job(self, fields, reason: str, worker_id: str) -> None:
+        """Publish an ERROR result for a job being given up on.
+
+        Without it the client waiting on the job sees only a generic timeout.
+        An entry with no decodable job has no job id to address, so it is skipped.
+        """
+
+        try:
+            job = _decode_job(fields or {})
+        except (KeyError, ValueError):
+            return
+        waited = ms_between(job.enqueued_at, now())
+        self.publish_result(
+            InferenceResult(
+                job_id=job.job_id,
+                model_name=job.model_name,
+                status=ResultStatus.ERROR,
+                error=f"job dead-lettered: {reason}",
+                timings=Timings(
+                    queue_ms=waited, batch_wait_ms=0.0, inference_ms=0.0, total_ms=waited
+                ),
+                batch_size=1,
+                worker_id=worker_id,
+            )
+        )
+
     def _flatten(self, resp, model_name: str) -> list[ConsumedEntry]:
         """Normalize XREADGROUP's [[stream, [(id, {fields}), ...]]] shape."""
 
@@ -322,18 +350,19 @@ class RedisWorkerBroker(WorkerBroker):
             # a delivery cap one crafted job reclaim-loops the whole fleet
             # forever. Park it after N attempts instead of handing it out again.
             if p.get("times_delivered", 0) >= max_deliveries:
+                entry_id = p["message_id"]
                 _log.error(
                     "dead_lettering_poison_entry",
-                    entry_id=p["message_id"],
+                    entry_id=entry_id,
                     times_delivered=p.get("times_delivered"),
                 )
-                self._dead_letter(
-                    model_name,
-                    p["message_id"],
-                    None,
-                    f"exceeded max_deliveries={max_deliveries}",
-                    express=express,
-                )
+                # XPENDING carries no payload: read it, or the dead-letter entry
+                # holds nothing to debug and the client is left to time out.
+                found = self._client.xrange(stream, min=entry_id, max=entry_id)
+                fields = found[0][1] if found else None
+                reason = f"exceeded max_deliveries={max_deliveries}"
+                self._fail_job(fields, reason, consumer)  # publish before the ack
+                self._dead_letter(model_name, entry_id, fields, reason, express=express)
                 continue
             ids.append(p["message_id"])
         if not ids:
