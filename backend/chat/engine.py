@@ -58,7 +58,7 @@ class ChatEngine:
         """
 
         await asyncio.get_event_loop().run_in_executor(None, self._ensure_loaded)
-        from transformers import TextIteratorStreamer
+        from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
 
         s = get_settings().chat
         system = (
@@ -78,6 +78,12 @@ class ChatEngine:
         ).to(self._device)
 
         streamer = TextIteratorStreamer(self._tok, skip_prompt=True, skip_special_tokens=True)
+        closed = threading.Event()
+
+        class _UntilClosed(StoppingCriteria):
+            def __call__(self, input_ids, scores, **kwargs) -> bool:
+                return closed.is_set()
+
         kwargs = {
             "input_ids": input_ids,
             "max_new_tokens": s.max_new_tokens,
@@ -85,17 +91,23 @@ class ChatEngine:
             "temperature": max(s.temperature, 0.01),
             "streamer": streamer,
             "pad_token_id": self._tok.eos_token_id,
+            "stopping_criteria": StoppingCriteriaList([_UntilClosed()]),
         }
         thread = threading.Thread(target=self._model.generate, kwargs=kwargs, daemon=True)
         thread.start()
 
         loop = asyncio.get_event_loop()
-        while True:
-            token = await loop.run_in_executor(None, lambda: next(streamer, _DONE))
-            if token is _DONE:
-                break
-            if token:
-                yield token
+        try:
+            while True:
+                token = await loop.run_in_executor(None, lambda: next(streamer, _DONE))
+                if token is _DONE:
+                    break
+                if token:
+                    yield token
+        finally:
+            # Closed early (client disconnected): stop generate() at its next
+            # step instead of computing max_new_tokens nobody will read.
+            closed.set()
 
 
 engine = ChatEngine()

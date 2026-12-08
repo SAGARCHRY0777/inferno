@@ -350,6 +350,12 @@ class ChatSettings(BaseModel):
         default="http://127.0.0.1:8000",
         description="Where the chat service reaches the platform for RAG retrieval.",
     )
+    max_messages: int = Field(default=40, ge=1, description="Longest history accepted.")
+    max_message_chars: int = Field(default=4000, ge=1, description="Longest single message.")
+    max_concurrent: int = Field(
+        default=2, ge=1,
+        description="Generations running at once; further requests get 429.",
+    )
 
 
 class OtelSettings(BaseModel):
