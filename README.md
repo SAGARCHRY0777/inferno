@@ -1,6 +1,6 @@
 # 🔥 Inferno — Distributed ML Inference Platform
 
-A horizontally-scalable, production-grade model-serving platform. Clients submit
+A horizontally-scalable model-serving platform. Clients submit
 image or text inference jobs over REST; a pool of independent workers performs
 **dynamic request batching** and runs the models; results stream back in real
 time over **WebSockets**, correlated by job id. A live mission-control dashboard
@@ -20,7 +20,10 @@ go straight there. Heavy ML models run locally; see [DEPLOY.md](DEPLOY.md).
 sizes climb) → command palette → theme switch → the Fleet Command map. Full-length
 recording: [`docs/demo/inferno-demo.webm`](docs/demo/inferno-demo.webm).</sub>
 
-![Inferno console](docs/screenshots/01-dashboard.png)
+![Inferno console under the ×500 stress test](docs/screenshots/01-dashboard.png)
+
+<sub>↑ the ×500 stress test on one laptop: two workers, the dependency-free `dummy-echo` model. It shows the
+queue, batching and result path working, not the speed of a real model.</sub>
 
 > Built backend-first around a centralized config + contracts spine, a decoupled
 > broker abstraction, and a model-agnostic plugin interface — so nothing is

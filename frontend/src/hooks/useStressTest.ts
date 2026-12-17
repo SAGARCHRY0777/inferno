@@ -10,6 +10,16 @@ const SAMPLES = [
 ];
 
 /**
+ * A sample with a random tail. The gateway answers a repeated (model, payload)
+ * pair from its result cache without queueing it, so sending the bare samples
+ * left every chart at zero after the first few jobs.
+ */
+function uniqueSample() {
+  const text = SAMPLES[Math.floor(Math.random() * SAMPLES.length)];
+  return `${text} ${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
  * Module-level singleton state.
  *
  * There are two entry points to the stress test — the dashboard panel
@@ -62,7 +72,7 @@ async function runStress(modelName: string, count: number, wave = 40) {
             body: JSON.stringify({
               model_name: modelName,
               input_type: "text",
-              payload: SAMPLES[Math.floor(Math.random() * SAMPLES.length)],
+              payload: uniqueSample(),
             }),
             signal: ctrl.signal,
           })

@@ -27,7 +27,8 @@ async def fire(client: httpx.AsyncClient) -> None:
     try:
         await client.post(
             f"{BASE}/infer",
-            json={"model_name": model, "input_type": "text", "payload": random.choice(TEXTS)},
+            # random tail: an exact repeat is served from the result cache and never queued
+            json={"model_name": model, "input_type": "text", "payload": f"{random.choice(TEXTS)} {random.random()}"},
         )
     except Exception:
         pass
