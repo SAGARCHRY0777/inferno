@@ -93,7 +93,7 @@ class FakeHistoryReader:
 class _Result:
     """Minimal stand-in for a cached InferenceResult."""
 
-    def model_copy(self, update):  # noqa: D401
+    def model_copy(self, update):
         return self
 
 
@@ -115,7 +115,7 @@ def _build_app(**overrides) -> tuple[FastAPI, GatewayContext]:
     app.include_router(routes_mod.router, prefix=get_settings().server.api_prefix)
 
     @app.exception_handler(InfernoError)
-    async def _inferno(_request, exc: InfernoError):  # noqa: ANN202
+    async def _inferno(_request, exc: InfernoError):
         from fastapi.responses import JSONResponse
 
         return JSONResponse(

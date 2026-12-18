@@ -50,7 +50,7 @@ async def health(
     redis_ok = True
     try:
         await get_async_redis().ping()
-    except Exception:  # broad on purpose: health must never raise
+    except Exception:  # noqa: BLE001 - health must never raise
         redis_ok = False
 
     # Not inside the ping guard on purpose, but still guarded: a single truncated

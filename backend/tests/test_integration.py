@@ -1,6 +1,7 @@
 """End-to-end integration over real Redis (auto-skips when Redis is absent).
 
-Isolated on Redis db 15 so it never collides with a running dev cluster (db 0).
+Isolated on INFERNO_TEST_REDIS_URL (default db 15) so it never collides with a
+running dev cluster (db 0).
 Covers the consumer-group round trip, batching, result delivery, ack-based
 backlog accounting, and -- critically -- graceful drain with zero job loss.
 """
@@ -21,7 +22,7 @@ from backend.core.enums import InputType, ResultStatus
 from backend.core.redis_client import get_sync_redis
 from backend.core.schemas import InferenceResult, Job
 from backend.models.registry import build_model
-from backend.tests.conftest import requires_redis
+from backend.tests.conftest import TEST_REDIS_URL, requires_redis
 from backend.worker.batcher import BatchWindow
 
 MODEL = "dummy-echo"
@@ -31,9 +32,9 @@ pytestmark = requires_redis
 
 @pytest.fixture(autouse=True)
 def isolated_redis(monkeypatch):
-    """Point all settings/clients at db 15 and flush it around each test."""
+    """Point all settings/clients at the test database and flush it around each test."""
 
-    monkeypatch.setenv("INFERNO_REDIS__URL", "redis://localhost:6379/15")
+    monkeypatch.setenv("INFERNO_REDIS__URL", TEST_REDIS_URL)
     monkeypatch.setenv("INFERNO_QUEUE__BLOCK_MS", "200")
     get_settings.cache_clear()
     get_sync_redis.cache_clear()

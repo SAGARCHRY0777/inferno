@@ -41,9 +41,12 @@ COPY --from=web /web/dist ./frontend-dist
 COPY deploy/demo-entrypoint.sh ./demo-entrypoint.sh
 RUN chmod +x ./demo-entrypoint.sh
 
+# JSONL history off: it appends one line per inference forever, and a public
+# stress-test button would fill the disk. History stays in the capped Redis stream.
 ENV INFERNO_SERVER__SERVE_FRONTEND_DIR=/app/frontend-dist \
     INFERNO_REDIS__URL=redis://127.0.0.1:6379/0 \
-    INFERNO_WORKER__MODEL_NAME=dummy-echo
+    INFERNO_WORKER__MODEL_NAME=dummy-echo \
+    INFERNO_HISTORY__JSONL_ENABLED=false
 
 # The host (Render/Fly) injects $PORT; default 8000 for `docker run` locally.
 EXPOSE 8000

@@ -26,7 +26,7 @@ class CaseInsensitiveHeaders(dict):
     """Starlette's headers are case-insensitive; a fake that isn't would pass
     tests the real request would fail (the code looks up `X-API-Key` verbatim)."""
 
-    def get(self, key, default=None):  # noqa: D102
+    def get(self, key, default=None):
         return super().get(key.lower(), default)
 
 

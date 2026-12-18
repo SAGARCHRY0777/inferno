@@ -33,6 +33,7 @@ from backend.core.logging import configure_logging, get_logger
 
 _log = get_logger("chat.app")
 _limits = get_settings().chat
+_AT_CAPACITY = "chat is at capacity, retry shortly"
 
 
 class ChatMessage(BaseModel):
@@ -51,25 +52,43 @@ def _sse(data: dict) -> str:
     return f"data: {json.dumps(data)}\n\n"
 
 
-async def _retrieve(query: str) -> list[dict]:
-    """Fetch grounding passages from the gateway's RAG model (decoupled client)."""
+_FAILED = "Chat failed on the server; the details are in its log."
 
-    base = get_settings().chat.gateway_url.rstrip("/")
+
+class ShownError(RuntimeError):
+    """An error whose message was written for the user, so it is safe to send."""
+
+
+async def _retrieve(query: str) -> list[dict]:
+    """Fetch grounding passages from the gateway's RAG model (decoupled client).
+
+    A timeout degrades to an ungrounded answer. Anything else (a rejected key, a
+    gateway that is down) raises, so the user sees why the answer has no sources.
+    """
+
+    settings = get_settings()
+    base = settings.chat.gateway_url.rstrip("/")
+    # The chat service is a client of the gateway, so with auth on it presents
+    # the first configured key, the same as any other caller.
+    auth = settings.auth
+    headers = {auth.header_name: auth.api_keys[0]} if auth.api_keys else {}
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(
                 f"{base}/api/v1/infer",
                 json={"model_name": "rag-search", "input_type": "text", "payload": query},
+                headers=headers,
             )
-            resp.raise_for_status()
-            accepted = resp.json()
+        if resp.is_error:
+            raise ShownError(f"RAG retrieval failed: gateway returned HTTP {resp.status_code}")
+        accepted = resp.json()
         ws = base.replace("https://", "wss://").replace("http://", "ws://")
         async with websockets.connect(f"{ws}{accepted['result_ws']}") as sock:
             msg = json.loads(await asyncio.wait_for(sock.recv(), timeout=30.0))
         return msg.get("data", {}).get("predictions", []) if msg.get("type") == "result" else []
-    except (TimeoutError, httpx.HTTPError, OSError) as exc:
-        _log.warning("rag_retrieval_failed", error=str(exc))
-        return []  # degrade gracefully to an ungrounded answer
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        _log.warning("rag_retrieval_timed_out", error=str(exc))
+        return []
 
 
 def create_app() -> FastAPI:
@@ -94,29 +113,39 @@ def create_app() -> FastAPI:
     async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
         slots: asyncio.Semaphore = request.app.state.chat_slots
         if slots.locked():
-            raise HTTPException(status_code=429, detail="chat is at capacity, retry shortly")
-        context, sources = "", []
-        if req.use_rag:
-            passages = await _retrieve(req.messages[-1].content)
-            if passages:
-                context = "\n".join(f"[{p.get('source')}] {p['label']}" for p in passages)
-                sources = sorted({p.get("source") for p in passages if p.get("source")})
+            raise HTTPException(status_code=429, detail=_AT_CAPACITY)
 
         async def stream():
-            if sources:
-                yield _sse({"type": "sources", "sources": sources})
+            # Taken before retrieval and held to the end. Taken after retrieval,
+            # every request arriving during the up-to-50 s retrieval passed the
+            # check above and queued without limit. Taken in the handler, a
+            # response that never starts would leak it. Two requests can both
+            # pass the handler's check before either stream starts, so this
+            # check is the real gate; the handler's only turns it into a 429.
+            if slots.locked():
+                yield _sse({"type": "error", "error": _AT_CAPACITY})
+                yield _sse({"type": "done"})
+                return
+            await slots.acquire()  # never waits: nothing was awaited since locked()
             try:
-                # Acquired inside the stream so a response that never starts
-                # cannot leak a slot. A client disconnect cancels this
-                # generator, which closes engine.stream and stops generation.
-                async with slots:
-                    async for token in engine.stream(
-                        [m.model_dump() for m in req.messages], context
-                    ):
-                        yield _sse({"type": "token", "token": token})
-            except Exception as exc:  # noqa: BLE001 - surface generation errors to the client
-                _log.error("generation_failed", error=str(exc))
-                yield _sse({"type": "error", "error": str(exc)})
+                context = ""
+                if req.use_rag:
+                    passages = await _retrieve(req.messages[-1].content)
+                    if passages:
+                        context = "\n".join(f"[{p.get('source')}] {p['label']}" for p in passages)
+                        sources = sorted({p.get("source") for p in passages if p.get("source")})
+                        yield _sse({"type": "sources", "sources": sources})
+                # A client disconnect cancels this generator, which closes
+                # engine.stream and stops generation.
+                async for token in engine.stream([m.model_dump() for m in req.messages], context):
+                    yield _sse({"type": "token", "token": token})
+            except Exception as exc:  # noqa: BLE001 - surface retrieval/generation errors
+                _log.error("chat_failed", error=str(exc))
+                # Other exceptions can carry internal hosts and URLs: they stay in the log.
+                shown = str(exc) if isinstance(exc, ShownError) else _FAILED
+                yield _sse({"type": "error", "error": shown})
+            finally:
+                slots.release()
             yield _sse({"type": "done"})
 
         return StreamingResponse(stream(), media_type="text/event-stream")

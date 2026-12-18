@@ -16,10 +16,12 @@ import hashlib
 
 import redis
 import redis.asyncio as aredis
+import yaml
 
 from backend.core import redis_keys as keys
 from backend.core.config import get_settings
 from backend.core.enums import ResultStatus
+from backend.core.errors import InfernoError
 from backend.core.logging import get_logger
 from backend.core.schemas import InferenceResult
 
@@ -29,18 +31,19 @@ _log = get_logger("cache")
 def _model_fingerprint(model_name: str) -> str:
     """Artifact identity for a model, or "" if it isn't registered here.
 
-    Looked up lazily and defensively: the cache must never be the reason a
-    request fails, so an unknown model degrades to a name-only key rather than
-    raising.
+    An unknown model degrades to a name-only key rather than raising. So does an
+    unreadable registry, but only for the errors loading it can raise, and loudly:
+    a name-only key is exactly the key that serves a swapped model's stale answers.
     """
 
     try:
         from backend.models.registry import load_specs
 
         spec = load_specs().get(model_name)
-        return spec.fingerprint() if spec else ""
-    except Exception:  # noqa: BLE001 - cache keying must not break the request path
+    except (ImportError, OSError, ValueError, yaml.YAMLError, InfernoError) as exc:
+        _log.warning("cache_fingerprint_unavailable", model=model_name, error=str(exc))
         return ""
+    return spec.fingerprint() if spec else ""
 
 
 def make_key(model_name: str, payload: str) -> str:

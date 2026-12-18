@@ -40,7 +40,7 @@ def _ensure_gpu() -> bool:
     try:
         pynvml.nvmlInit()
         _gpu_usable = pynvml.nvmlDeviceGetCount() > 0
-    except Exception as exc:  # pynvml raises its own error types; stay defensive
+    except Exception as exc:  # noqa: BLE001 - pynvml raises its own error types
         _log.info("gpu_unavailable", reason=str(exc))
         _gpu_usable = False
     return _gpu_usable
@@ -68,7 +68,7 @@ def collect_gpus() -> list[GpuStats]:
                     vram_total_mb=mem.total / (1024 * 1024),
                 )
             )
-    except Exception as exc:  # never let telemetry crash the worker
+    except Exception as exc:  # noqa: BLE001 - never let telemetry crash the worker
         _log.warning("gpu_collect_failed", error=str(exc))
         return []
     return out

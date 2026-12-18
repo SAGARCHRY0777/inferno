@@ -25,10 +25,7 @@ from backend.core.config import get_settings
 from backend.core.enums import InputType
 from backend.core.redis_client import get_sync_redis
 from backend.core.schemas import Job
-
-#: db 15, matching the existing integration suite, so a dev cluster on db 0 is
-#: never touched.
-REDIS_URL = "redis://localhost:6379/15"
+from backend.tests.conftest import TEST_REDIS_URL as REDIS_URL
 
 #: Short enough that a test does not wait 150 seconds for the production default,
 #: long enough that a healthy worker's in-flight batch is never stolen. The
@@ -47,7 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.fixture
 def isolated_redis(monkeypatch) -> redis.Redis:
-    """Point settings and clients at db 15, flushed around each test."""
+    """Point settings and clients at the test database, flushed around each test."""
 
     monkeypatch.setenv("INFERNO_REDIS__URL", REDIS_URL)
     monkeypatch.setenv("INFERNO_QUEUE__BLOCK_MS", "200")

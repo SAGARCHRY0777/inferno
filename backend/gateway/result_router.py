@@ -6,9 +6,10 @@ result to the in-process waiter registered for that job id. This keeps Redis
 connection use constant as the number of concurrent result WebSockets grows into
 the thousands.
 
-Late-join safety is preserved: :meth:`wait` first checks the TTL'd result value
-(in case the result landed before the client subscribed), and only then waits on
-the live channel.
+Late-join safety is preserved: :meth:`wait` checks the TTL'd result value first
+(in case the result landed before the client subscribed) and again every
+``RECHECK_S`` while it waits on the live channel (in case it was published while
+the subscription was down).
 """
 
 from __future__ import annotations
@@ -17,12 +18,16 @@ import asyncio
 from uuid import UUID
 
 import redis.asyncio as aredis
+from redis.exceptions import RedisError
 
 from backend.core import redis_keys as keys
 from backend.core.logging import get_logger
 from backend.core.schemas import InferenceResult
 
 _log = get_logger("result_router")
+
+#: How often a waiter re-reads the stored result while it waits on Pub/Sub.
+RECHECK_S = 1.0
 
 
 class ResultRouter:
@@ -83,13 +88,25 @@ class ResultRouter:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[InferenceResult] = loop.create_future()
         self._waiters.setdefault(key, set()).add(future)
+        deadline = loop.time() + timeout
         try:
-            cached = await self._client.get(keys.result_value(job_id))
-            if cached is not None:
-                return InferenceResult.model_validate_json(cached)
-            return await asyncio.wait_for(future, timeout=timeout)
-        except TimeoutError:
-            return None
+            # Re-read the stored value every RECHECK_S, not just once: Pub/Sub does
+            # not redeliver, so a result published while the subscription was
+            # reconnecting would otherwise sit in Redis until this client times out.
+            while True:
+                try:
+                    stored = await self._client.get(keys.result_value(job_id))
+                except RedisError as exc:  # the pubsub path may still deliver
+                    _log.warning("result_recheck_failed", job_id=key, error=str(exc))
+                    stored = None
+                if stored is not None:
+                    return InferenceResult.model_validate_json(stored)
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return None
+                done, _ = await asyncio.wait({future}, timeout=min(RECHECK_S, remaining))
+                if done:
+                    return future.result()
         except asyncio.CancelledError:
             # stop() cancels every pending waiter on gateway shutdown. Without
             # this, CancelledError escaped into Starlette's websocket handler and
@@ -113,6 +130,7 @@ class ResultRouter:
         # returns None on an idle tick, and we swallow transient errors so the
         # router survives for the gateway's whole lifetime.
         assert self._pubsub is not None
+        backoff = 0.1
         while True:
             try:
                 message = await self._pubsub.get_message(
@@ -121,9 +139,13 @@ class ResultRouter:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - transient redis/socket hiccup
-                _log.warning("result_router_poll_error", error=str(exc))
-                await asyncio.sleep(0.1)
+                # Back off so a Redis that stays down costs one log line every few
+                # seconds, not ten a second. wait() re-reads stored results meanwhile.
+                _log.warning("result_router_poll_error", error=str(exc), retry_in_s=backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 5.0)
                 continue
+            backoff = 0.1
             if message is None or message.get("type") != "pmessage":
                 continue
             self._dispatch(message["channel"], message["data"])

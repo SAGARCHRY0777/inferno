@@ -203,7 +203,7 @@ class ClusterCollector:
         self._client = sync_client
         self._latest_snapshot = latest_snapshot  # zero-arg callable -> MetricsSnapshot | None
 
-    def collect(self):  # noqa: C901 - a flat list of metric emissions
+    def collect(self):
         yield from self._counter_family(
             C.METRIC_REQUESTS_TOTAL, "Total inference requests", ("model", "status")
         )

@@ -8,9 +8,11 @@ Redis isn't reachable.
 from __future__ import annotations
 
 import itertools
+import os
 from collections import deque
 
 import pytest
+import redis
 
 from backend.broker.base import AsyncBroker, ConsumedEntry, WorkerBroker
 from backend.core.config import Settings, get_settings
@@ -63,7 +65,7 @@ class FakeWorkerBroker(WorkerBroker):
         return out
 
     # -- WorkerBroker interface -------------------------------------------- #
-    def ensure_topology(self, model_name: str) -> None:  # noqa: D401
+    def ensure_topology(self, model_name: str) -> None:
         pass
 
     def read_first(self, model_name, consumer, *, block_ms):
@@ -133,19 +135,21 @@ def make_settings(**overrides) -> Settings:
     return Settings(**overrides)
 
 
+#: The one Redis database the tests use, and the only one they ever flush. Its own
+#: variable rather than INFERNO_REDIS__URL: a shell pointed at a dev cluster on
+#: db 0 must not have that cluster wiped by a test run.
+TEST_REDIS_URL = os.environ.get("INFERNO_TEST_REDIS_URL", "redis://localhost:6379/15")
+
+
 def redis_available() -> bool:
-    """True if a Redis is reachable at the configured URL."""
+    """True if a Redis is reachable at TEST_REDIS_URL, the URL the tests use."""
 
     try:
-        import redis
-
-        from backend.core.config import get_settings
-
-        client = redis.Redis.from_url(str(get_settings().redis.url), socket_connect_timeout=1)
+        client = redis.Redis.from_url(TEST_REDIS_URL, socket_connect_timeout=1)
         client.ping()
         client.close()
         return True
-    except Exception:
+    except (redis.RedisError, ValueError):
         return False
 
 

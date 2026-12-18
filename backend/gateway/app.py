@@ -117,7 +117,9 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.server.cors_origins,
-        allow_credentials=True,
+        # No cookies anywhere (the API key is a header), and with origins ["*"]
+        # credentials on would make Starlette echo back any requesting origin.
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

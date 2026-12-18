@@ -3,9 +3,10 @@
 Both are **off by default** so local dev just works; enable them via
 ``INFERNO_AUTH__ENABLED`` / ``INFERNO_RATELIMIT__ENABLED``.
 
-* **Auth**: when enabled, ``/infer`` requires a valid key in the configured
-  header. The key (or, when auth is off, the client IP) becomes the *client id*
-  used for quota accounting.
+* **Auth**: when enabled, ``/infer`` and ``/history`` require a valid key in the
+  configured header. Health, models, metrics and the WebSockets stay open. The
+  key (or, when auth is off, the client IP) becomes the *client id* used for
+  quota accounting.
 * **Quotas**: a fixed-window counter in Redis (``INCR`` + ``EXPIRE``) caps each
   client to N requests per window. Because the counter lives in Redis, the quota
   is shared correctly across multiple gateway replicas.

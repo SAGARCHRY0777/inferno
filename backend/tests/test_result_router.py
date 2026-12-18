@@ -65,6 +65,26 @@ async def test_a_result_published_before_wait_is_still_delivered(router) -> None
     assert got is not None and got.job_id == job_id
 
 
+async def test_a_result_stored_but_never_published_is_still_delivered(
+    router, monkeypatch
+) -> None:
+    """The worker stored the result while the subscription was reconnecting, so
+    the publish was lost. The waiter must find it by re-reading the key, not sit
+    out the full job timeout."""
+
+    from backend.core import redis_keys as keys
+    from backend.gateway import result_router
+
+    monkeypatch.setattr(result_router, "RECHECK_S", 0.05)
+    job_id = uuid4()
+    task = asyncio.create_task(router.wait(job_id, timeout=5.0))
+    await asyncio.sleep(0.01)  # past the first read, now waiting on pub/sub
+    router._client.values[keys.result_value(job_id)] = _result(job_id).model_dump_json()
+
+    got = await asyncio.wait_for(task, timeout=1.0)
+    assert got is not None and got.job_id == job_id
+
+
 async def test_a_live_result_resolves_the_waiter(router) -> None:
     job_id = uuid4()
     task = asyncio.create_task(router.wait(job_id, timeout=2.0))

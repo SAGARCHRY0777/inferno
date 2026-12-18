@@ -13,6 +13,7 @@ primary_region = "iad"
 
 [env]
   INFERNO_SERVER__CORS_ORIGINS = '["*"]'   # tighten to your frontend origin in prod
+  INFERNO_HISTORY__JSONL_ENABLED = "false" # unbounded on-disk log; Redis history is capped
   INFERNO_LOGGING__RENDER_JSON = "true"
 
 [http_service]

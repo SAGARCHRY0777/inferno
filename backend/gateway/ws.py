@@ -123,7 +123,7 @@ class MetricsHub:
                 await self._tick()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # never let the loop die on a transient error
+            except Exception as exc:  # noqa: BLE001 - never let the loop die on a transient error
                 _log.error("metrics_tick_failed", error=str(exc))
             await asyncio.sleep(interval)
 

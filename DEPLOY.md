@@ -36,6 +36,13 @@ palette, and the Fleet map. The heavy models (YOLO/Whisper/RAG) and chat stay
 > The free instance sleeps after ~15 min idle and cold-starts in ~30 s on the
 > next visit — fine for a portfolio link.
 
+Two demo-only settings in that image: the on-disk JSONL history is off
+(`INFERNO_HISTORY__JSONL_ENABLED=false`), because it appends a line per inference
+forever and a public stress-test button would fill the disk; history stays in the
+capped Redis stream. And the container exits when either the worker or the gateway
+exits ([`deploy/demo-entrypoint.sh`](deploy/demo-entrypoint.sh)), so Render
+restarts it instead of serving a dashboard whose `/infer` jobs all time out.
+
 ## Option B — Fly.io (gateway+worker) + Vercel (frontend)
 ```bash
 # 1) Managed Redis
@@ -69,7 +76,10 @@ Pages / Cloudflare Pages. Point it at any reachable gateway with
 ## Notes
 - **CORS**: set `INFERNO_SERVER__CORS_ORIGINS` to your exact frontend origin in prod.
 - **Auth/quotas**: enable `INFERNO_AUTH__ENABLED` + `INFERNO_RATELIMIT__ENABLED`
-  before exposing `/infer` publicly.
+  before exposing `/infer` publicly. Auth covers `/infer` and `/history` only;
+  `/health`, `/models`, `/metrics`, `/ws/metrics` and `/ws/{job_id}` stay open
+  (see the README's [Auth scope](README.md#auth-scope)). The chat service presents
+  the first key in `INFERNO_AUTH__API_KEYS` when it calls `/infer` for RAG.
 - **Chat LLM**: the streaming chat service ([`backend/chat/`](backend/chat/)) is a
   separate deploy; it needs a box that can hold the model — host it apart and set
   the UI's `VITE_CHAT_URL`.

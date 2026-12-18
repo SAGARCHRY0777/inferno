@@ -9,7 +9,12 @@ version, so a changed model simply misses.
 
 from __future__ import annotations
 
+import hashlib
+
+import pytest
+
 from backend.core.cache import make_key
+from backend.core.errors import ModelLoadError
 from backend.models.registry import ModelSpec
 
 PAYLOAD = "the same input every time"
@@ -72,3 +77,24 @@ def test_an_unregistered_model_still_produces_a_key() -> None:
     """Keying must never be the reason a request fails."""
 
     assert len(make_key("not-a-registered-model", PAYLOAD)) == 64
+
+
+def test_only_registry_load_errors_fall_back_to_a_name_only_key(monkeypatch) -> None:
+    """A broken models.yaml degrades to the fingerprint-less key; a bug surfaces
+    instead of silently bringing back the stale-model key."""
+
+    from backend.models import registry
+
+    def unreadable():
+        raise ModelLoadError("models config not found")
+
+    monkeypatch.setattr(registry, "load_specs", unreadable)
+    name_only = hashlib.sha256(f"dummy-echo\x00\x00{PAYLOAD}".encode()).hexdigest()
+    assert make_key("dummy-echo", PAYLOAD) == name_only
+
+    def buggy():
+        raise RuntimeError("not a load error")
+
+    monkeypatch.setattr(registry, "load_specs", buggy)
+    with pytest.raises(RuntimeError):
+        make_key("dummy-echo", PAYLOAD)

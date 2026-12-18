@@ -7,6 +7,33 @@ time over **WebSockets**, correlated by job id. A live mission-control dashboard
 streams throughput, latency percentiles, queue depth, batch-size distribution,
 worker health, and CPU/GPU utilization.
 
+## At a glance
+
+- **Goal:** for a team serving several ML models behind one API, keep one slow
+  model or one traffic burst from taking the whole service down. Each model gets
+  its own queue lane, batching workers and backpressure; clients get one REST +
+  WebSocket API.
+- **Result:** measured on one Windows 11 laptop (24 logical CPUs, 16 GB RAM, Redis
+  5.0.14), gateway, load generator and two `dummy-echo` workers on the same machine.
+  The dashboard's ×500 stress test, clicked back-to-back for 25 s (replayed by
+  [`scripts/stress_replay.py`](scripts/stress_replay.py) with the button's request pattern), held **244–294 req/s at p99 26–29 ms,
+  batches of up to 10** (two runs). 120 concurrent jobs from
+  [`scripts/verify_batching.py`](scripts/verify_batching.py) formed batches of up to
+  **32** (average 28–30, none served from the cache, three runs). A worker killed
+  mid-job had that job reclaimed and delivered once **0.76–0.92 s** after a
+  replacement started (the failure-injection test, three runs, with the reclaim
+  wait scaled down to 400 ms).
+- **Conclusion:** the queueing, batching, backpressure and crash-recovery paths
+  work. It does not show model speed (`dummy-echo` does no compute) or scaling
+  across machines (one box). Limits: API-key auth covers only `/infer` and
+  `/history`; backpressure state is per gateway process; with the production
+  reclaim wait a crashed worker's job sits at least 150 s before it is reclaimed;
+  the public demo is one free-tier container that sleeps when idle.
+- **Status:** finished as a demo / portfolio system. Next, from
+  [What I'd do next](#what-id-do-next): A/B and canary routing, weighted fair
+  queueing, OIDC with per-tenant quotas, backpressure state shared across gateway
+  replicas, and pushing images from CI.
+
 **▶ [Open the live demo](https://sagarchry0777.github.io/demo/inferno/)** — it runs
 on a free tier, so it sleeps when idle and the first visit waits ~30s while the
 instance boots. That link opens a page that says so and forwards you the moment it
@@ -62,7 +89,7 @@ chase).</sub>
 | **Priority lanes** — express stream drained before the normal lane (Redis Streams are FIFO, so priority is *routing*, not sorting) | [`backend/broker/redis_broker.py`](backend/broker/redis_broker.py) |
 | **Task-typed, model-agnostic plugins** (classification · detection · transcription) + config-driven registry | [`backend/models/`](backend/models/) |
 | **7 reference models** — text sentiment, image classify, **object detection**, **speech-to-text**, semantic search, RAG, dummy | [`backend/models/models.yaml`](backend/models/models.yaml) |
-| **Optional API-key auth + per-client quotas** (Redis-backed, multi-replica safe) | [`backend/gateway/security.py`](backend/gateway/security.py) |
+| **Optional API-key auth** on `/infer` and `/history` ([scope](#auth-scope)) + **per-client quotas** on `/infer`. Quota counters live in Redis, so they hold across gateway replicas; backpressure state does not (each gateway process keeps its own throttle flag) | [`backend/gateway/security.py`](backend/gateway/security.py) |
 | **Result cache** (skip recompute on repeated inputs — a hit skips the queue and the forward pass entirely) | [`backend/core/cache.py`](backend/core/cache.py) |
 | **Perf toggles**: `torch.compile` + INT8/FP16 quantization, faster-whisper (CTranslate2) | [`backend/models/runtime.py`](backend/models/runtime.py) |
 | **RAG retrieval** — chunked corpus, bi-encoder retrieve → cross-encoder rerank → **cited passages** | [`backend/models/rag.py`](backend/models/rag.py) |
@@ -411,7 +438,8 @@ sentiment"* — it calls the tools itself.
 (Pydantic Settings), documented field-by-field in [`.env.example`](.env.example).
 No backend module reads `os.environ` directly, with two exceptions: the standalone
 MCP server reads its own `INFERNO_MCP_*` variables, and the worker reads a
-test-only crash switch. No tunable is hardcoded. Fixed protocol
+test-only crash switch (the test suite also reads `INFERNO_TEST_REDIS_URL`, the
+one database it flushes). No tunable is hardcoded. Fixed protocol
 constants (key names, channel templates, metric names) live in
 [`backend/core/constants.py`](backend/core/constants.py); categorical values are
 enums in [`backend/core/enums.py`](backend/core/enums.py).
@@ -428,6 +456,18 @@ INFERNO_INFERENCE__DEVICE=auto      # auto | cpu | cuda
 Adding a model is purely additive: implement `BaseModel`, decorate the class
 with `@register_kind("...")`, and add an entry to
 [`backend/models/models.yaml`](backend/models/models.yaml). No core code changes.
+
+### Auth scope
+
+With `INFERNO_AUTH__ENABLED=true`, a valid key in the `X-API-Key` header is
+required on `POST /api/v1/infer` and `GET /api/v1/history`, and the per-client
+quota (`INFERNO_RATELIMIT__ENABLED=true`) applies to `/infer`. Everything else
+stays open on purpose, because the public dashboard reads it: `/api/v1/health`,
+`/api/v1/models`, `/metrics` and `/api/v1/metrics` (Prometheus), the metrics
+socket `/api/v1/ws/metrics`, and the result socket `/api/v1/ws/{job_id}`, which
+anyone holding a job id can read (ids are random UUIDs, returned only to the
+caller that submitted the job). Put the open endpoints behind your own proxy if
+that matters for your deployment.
 
 ---
 
@@ -473,7 +513,8 @@ count. ([`result_router.py`](backend/gateway/result_router.py))
 **Late-join-safe results.** Pub/Sub is fire-and-forget: a result published before
 the client subscribes would be lost. Each result is therefore *also* stored under
 a TTL'd key; the result waiter checks that key before listening, so a client that
-connects a beat late still gets its result.
+connects a beat late still gets its result, and re-reads it every second while it
+waits, so a result published while the subscription was reconnecting is not lost.
 
 **CPU/GPU portability.** `INFERNO_INFERENCE__DEVICE=auto` prefers CUDA when a
 usable device is present and transparently falls back to CPU otherwise — the same
@@ -509,31 +550,43 @@ and pull (Prometheus) views never disagree.
 ## Testing & verification
 
 ```bash
-pytest backend/tests            # 163 tests; Redis-backed ones auto-skip without Redis
-pytest backend/tests -m "not ml"  # skip heavy torch paths (what CI's fast job runs)
-ruff check backend              # lint (clean)
-cd frontend && npm run build    # typecheck + production build
+pytest backend/tests -m "not ml"  # what CI's fast job runs: 166 tests, 6 of them need Redis
+pytest backend/tests -m ml        # 1 test; needs requirements-ml-cpu.txt (transformers)
+ruff check backend                # lint
+cd frontend && npm run typecheck && npm run lint && npm run build
 ```
 
-Verified end-to-end on this machine (Windows 10, conda `test` / Python 3.12):
+The Redis-backed tests use `INFERNO_TEST_REDIS_URL` (default
+`redis://localhost:6379/15`) and flush only that database. With no Redis there they
+skip: 160 pass, 6 skip.
 
-- **Round trip**: submit → Redis stream → worker → batch window → model → result
-  over WS, with full timing breakdown.
-- **Dynamic batching under load**: 120 concurrent jobs → **max batch 31 / 32**,
-  avg ~19, 99% batched, with live p50/p90/p99 on the dashboard.
-- **Backpressure**: flooding a lane returns **HTTP 429 + `Retry-After`** past the
-  high-water mark, releasing below the low mark.
-- **Graceful drain**: a stop signal mid-stream drains the in-flight batch and acks
-  it — the integration test asserts the stream is fully drained with **zero
-  pending entries** (zero job loss).
-- **Real models**: DistilBERT sentiment ("absolutely fantastic" → POSITIVE 0.9999),
-  ResNet-18 ONNX image classification, and **YOLOv8 object detection** (bus photo →
-  `bus 0.87` + 3× `person` with bounding boxes) — all batched.
-- **Durable persistence**: every inference is saved to a Redis history stream **and**
-  `artifacts/inferences.jsonl`; surfaced via `GET /history` and the searchable UI.
-- **UI power-features**: 20 runtime themes, one-click stress test, command palette
-  (⌘K), job-detail drawer, live activity feed, and a history view with date + item
-  filters and CSV/JSON export.
+**Covered by those tests:** the consumer-group round trip with the backlog drained
+by acks, and a graceful drain that leaves **zero pending entries**
+(`test_integration.py`); backpressure answering **HTTP 429 + `Retry-After`** above
+the high-water mark and releasing below the low one (`test_backpressure.py`,
+`test_gateway_api.py`); a worker killed mid-job, its job reclaimed and delivered
+once (`backend/tests/failure/`; `-s` prints the recovery time).
+
+**Run by hand** on one Windows 11 laptop (24 logical CPUs, 16 GB RAM, Python 3.13,
+Redis 5.0.14), with the gateway on port 8010 and two `dummy-echo` workers, load
+generator included, all on that machine:
+
+- **Batching and the WebSocket round trip**:
+  `python scripts/verify_batching.py http://127.0.0.1:8010` sends 120 concurrent
+  jobs with random payloads, so none is a cache hit, and reads each result over its
+  WebSocket. Three runs: `cached=0`, `max_batch=32`, `avg_batch` 28.1, 30.2 and
+  27.8, 99–100% of jobs batched, `VERIFY OK`. The script exits non-zero if any
+  answer came from the cache or no batch formed.
+- **×500 stress test**: the button's request pattern (500 POSTs in waves of 40 over
+  six connections, random payloads), repeated back-to-back for 25 s: 244–294 req/s,
+  p99 26–29 ms, batches of up to 10 on the metrics socket, over two runs.
+  Reproduce with `python scripts/stress_replay.py http://localhost:8000 25`.
+
+Not re-run for these numbers: the real models (DistilBERT, ResNet-18 ONNX, YOLOv8,
+faster-whisper, RAG) need the ML extras; the gallery above shows them serving. Every
+inference is also written to a capped Redis history stream, which `GET /history` and
+the history view read, and appended to `artifacts/inferences.jsonl` unless
+`INFERNO_HISTORY__JSONL_ENABLED=false`.
 
 ### Load testing
 
@@ -583,8 +636,13 @@ Still open:
 - **A/B & canary model routing** by request header or weighted lane.
 - **Weighted fair queueing** across priority tiers (today: two lanes, express-first).
 - **OIDC** as an alternative to API keys, with per-tenant quotas feeding backpressure.
+- **Backpressure state shared across gateway replicas** (today each gateway process
+  keeps its own throttle flag, so inside the hysteresis band one replica can reject
+  while another admits).
 - **Pushing images to a registry from CI** (today CI only proves they build).
-- **Container/pod hardening** — non-root `USER`, `securityContext`, PodDisruptionBudgets.
+- **Finish container hardening**: the gateway/worker images already run as a non-root
+  `USER` and the backend pods have a `securityContext` and PodDisruptionBudgets; the
+  demo image and the frontend pod still run as root.
 
 ---
 

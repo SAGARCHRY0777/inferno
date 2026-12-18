@@ -33,6 +33,8 @@ spec:
             - { name: INFERNO_CHAT__GATEWAY_URL, value: "http://gateway:8000" }
           envFrom:
             - configMapRef: { name: inferno-config }
+            # The API key chat presents to the gateway's /infer when auth is on.
+            - secretRef: { name: inferno-secrets, optional: true }
           resources:
             requests: { cpu: "500m", memory: "1.5Gi" }
             limits: { cpu: "2", memory: "4Gi" }

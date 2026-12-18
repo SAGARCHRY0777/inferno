@@ -229,7 +229,7 @@ class WorkerSettings(BaseModel):
         description="Heartbeat key TTL; if a worker dies its presence expires.",
     )
     liveness_file: str = Field(
-        default="/tmp/inferno-worker-alive",  # noqa: S108 - container-local, non-secret
+        default="/tmp/inferno-worker-alive",
         description=(
             "Touched on every heartbeat so an orchestrator can probe worker liveness. "
             "A worker serves no HTTP, so there is nothing for an httpGet probe to hit; "
@@ -257,7 +257,9 @@ class CacheSettings(BaseModel):
 class AuthSettings(BaseModel):
     """Optional API-key authentication (disabled by default for local dev)."""
 
-    enabled: bool = Field(default=False, description="Require a valid API key on /infer.")
+    enabled: bool = Field(
+        default=False, description="Require a valid API key on /infer and /history."
+    )
     api_keys: list[str] = Field(
         default_factory=list,
         description="Accepted API keys. Set via INFERNO_AUTH__API_KEYS as a JSON array.",

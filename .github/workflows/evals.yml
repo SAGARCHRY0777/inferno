@@ -79,7 +79,7 @@ jobs:
           pip install -r requirements.txt pytest
       - name: Kill a worker mid-job and prove the reclaim
         env:
-          INFERNO_REDIS__URL: redis://localhost:6379/15
+          INFERNO_TEST_REDIS_URL: redis://localhost:6379/15
         # -s so the measured recovery time is printed into the log; that number
         # is the point of the test, not just its pass/fail.
         run: pytest backend/tests/failure -m failure -s -p no:cacheprovider
